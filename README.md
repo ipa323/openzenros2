@@ -4,6 +4,10 @@ This software allows to forward sensor data from sensor connected via OpenZen to
 
 OpenZen is a library for high performance sensor data streaming and processing and supports multiple sensor models: <https://bitbucket.org/lpresearch/openzen/>
 
+## Convention
+
+IMU is definited in ENU. With positive gravity values in z direction. All orientation changes are based on the right hand rule. 
+
 ## Requirements
 
 ### Serial Port Access Rights
