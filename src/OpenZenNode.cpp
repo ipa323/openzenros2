@@ -82,9 +82,9 @@ public:
 
                     // Fill orientation quaternion
                     imu_msg.orientation.w = d.q[0];
-                    imu_msg.orientation.x = -d.q[1];
-                    imu_msg.orientation.y = -d.q[2];
-                    imu_msg.orientation.z = -d.q[3];
+                    imu_msg.orientation.x = d.q[1];
+                    imu_msg.orientation.y = d.q[2];
+                    imu_msg.orientation.z = d.q[3];
 
                     // Fill angular velocity data
                     // - scale from deg/s to rad/s
@@ -95,12 +95,11 @@ public:
                     imu_msg.angular_velocity.z = d.g2[2] * cDegToRad;
 
                     // Fill linear acceleration data
-                    const float rosConversion = -1.0 * (!param.useLpmsAccelerationConvention) +
-                        1.0 * param.useLpmsAccelerationConvention;
 
-                    imu_msg.linear_acceleration.x = rosConversion * d.a[0] * cEarthG;
-                    imu_msg.linear_acceleration.y = rosConversion * d.a[1] * cEarthG;
-                    imu_msg.linear_acceleration.z = rosConversion * d.a[2] * cEarthG;
+
+                    imu_msg.linear_acceleration.x = d.a[0] * cEarthG;
+                    imu_msg.linear_acceleration.y = d.a[1] * cEarthG;
+                    imu_msg.linear_acceleration.z = d.a[2] * cEarthG;
 
                     mag_msg.header.stamp = imu_msg.header.stamp;
                     mag_msg.header.frame_id = param.frame_id;
@@ -176,11 +175,8 @@ public:
         m_baudrate = this->declare_parameter<int>("baudrate", 0);
         m_configureGnssOutput = this->declare_parameter<int>("configure_gnss_output", true);
 
-        // In LP-Research sensor output, the linear acceleration measurement is pointing down (z-) when
-        // the sensor is lying flat on the table. ROS convention is z+ pointing up in this case
-        // By default, this ROS driver converts to the ROS convention. Set this flag to true to
-        // use the LPMS convention
-        m_useLpmsAccelerationConvention = this->declare_parameter<bool>("use_lpms_acceleration_convention", false);
+        // The LP-Research sensor output is already in the right format, therefore removed the changes
+
         frame_id = this->declare_parameter<std::string>("frame_id", "imu");
         frame_id_gnss = this->declare_parameter<std::string>("frame_id_gnss", "gnss");
 
