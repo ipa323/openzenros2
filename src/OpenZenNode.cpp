@@ -25,6 +25,7 @@
 #include <memory>
 #include <string>
 #include <iostream>
+#include <array>
 
 class OpenZenSensor : public rclcpp::Node
 {
@@ -36,6 +37,14 @@ public:
     std::string frame_id_gnss;
     int m_baudrate = 0;
     bool m_configureGnssOutput = true;
+    bool m_isIg1 { false };
+
+    // IG1 sensor specific parameters
+    static constexpr std::array<double, 9> IG1_ANGULAR_VELOCITY_COVARIANCE = {
+        1.7175e-06, 0.0, 0.0,
+        0.0, 1.6753e-06, 0.0,
+        0.0, 0.0, 1.6094e-06
+    };
 
     OpenZenSensor() : Node("openzen_node"),
             m_sensorThread( [&](SensorThreadParams const& param) -> bool {
@@ -93,6 +102,13 @@ public:
                     imu_msg.angular_velocity.x = d.g2[0] * cDegToRad;
                     imu_msg.angular_velocity.y = d.g2[1] * cDegToRad;
                     imu_msg.angular_velocity.z = d.g2[2] * cDegToRad;
+
+                    // Set angular velocity covariance for IG1 sensors
+                    if (m_isIg1) {
+                        std::copy(IG1_ANGULAR_VELOCITY_COVARIANCE.begin(), 
+                                IG1_ANGULAR_VELOCITY_COVARIANCE.end(), 
+                                imu_msg.angular_velocity_covariance.begin());
+                    }
 
                     // Fill linear acceleration data
                     const float rosConversion = -1.0 * (!param.useLpmsAccelerationConvention) +
@@ -164,15 +180,17 @@ public:
                 
             return true;
         }) {
+
         m_imu_pub  = this->create_publisher<sensor_msgs::msg::Imu>("data", 10);
         m_mag_pub  = this->create_publisher<sensor_msgs::msg::MagneticField>("mag", 10);
-        m_autocalibration_status_pub = this->create_publisher<std_msgs::msg::Bool>("is_autocalibration_active", 10);//, true);
+        m_autocalibration_status_pub = this->create_publisher<std_msgs::msg::Bool>("is_autocalibration_active", 10);
 
         // Get node parameters
         m_sensorName = this->declare_parameter<std::string>("sensor_name", "");
         m_sensorInterface = this->declare_parameter<std::string>("sensor_interface", "LinuxDevice");
         m_openzenVerbose = this->declare_parameter<bool>("openzen_verbose", false);
-        // using 0 as default will tell OpenZen to use the defaul baudrate for a respective sensor
+        
+        // Using 0 as default will tell OpenZen to use the defaul baudrate for a respective sensor
         m_baudrate = this->declare_parameter<int>("baudrate", 0);
         m_configureGnssOutput = this->declare_parameter<int>("configure_gnss_output", true);
 
@@ -217,7 +235,7 @@ public:
             ZenSetLogLevel(ZenLogLevel_Off);
         }
 
-        // no sensor name given, auto-discovery
+        // No sensor name given, auto-discovery
         if (m_sensorName.size() == 0) 
         {
             RCLCPP_INFO(get_logger(),"OpenZen sensors will be listed");
@@ -271,7 +289,8 @@ public:
             }
 
             RCLCPP_INFO_STREAM(get_logger(), "Connecting to found sensor " << foundSens.serialNumber << " on IO system " << foundSens.ioType);
-            // if a baudRate has been set, override the default given by OpenZen listing
+            
+            // If a baudRate has been set, override the default given by OpenZen listing
             if (m_baudrate > 0) {
                 foundSens.baudRate = m_baudrate;
             }
@@ -287,7 +306,7 @@ public:
         } 
         else
         {
-            // directly connect to sensor
+            // Directly connect to sensor
             RCLCPP_INFO_STREAM(get_logger(), "Connecting directly to sensor " << m_sensorName << " over interface " << m_sensorInterface);
             auto sensorObtainPair = m_zenClient->obtainSensorByName(m_sensorInterface, m_sensorName, m_baudrate);
 
@@ -299,9 +318,22 @@ public:
             m_zenSensor = std::unique_ptr<zen::ZenSensor>( new zen::ZenSensor(std::move(sensorObtainPair.second)));
         }
 
-      if (!startStreaming()) {
-          RCLCPP_ERROR(get_logger(), "Cannot start sensor data streaming");
-      }
+        if (!startStreaming()) {
+            RCLCPP_ERROR(get_logger(), "Cannot start sensor data streaming");
+        } else {
+            const auto& [e, id] = m_zenSensor->getStringProperty(ZenSensorProperty_SensorModel);
+            RCLCPP_INFO_STREAM(get_logger(), "Sensor model ID: " << id);
+
+            std::string idLC;
+            std::transform(std::begin(id), std::end(id), std::back_inserter(idLC),
+                [](auto c) { return (char)std::tolower(c); });
+
+            m_isIg1 = idLC.find("ig1", 0) != std::string::npos;
+
+            if (m_isIg1) {
+                RCLCPP_INFO_STREAM(get_logger(), "IG1 sensor detected, using the appropriate angular velocity covariance matrix");
+            }
+        }
     }
 
   bool startStreaming() {
@@ -342,7 +374,7 @@ public:
             m_zenImu = std::unique_ptr<zen::ZenSensorComponent>( new zen::ZenSensorComponent(std::move(imu_component.value())));
             zen_imu_component = m_zenImu->component();
 
-            // automatic output flag settings for IMU not done atm because this
+            // Automatic output flag settings for IMU not done atm because this
             // depends on the sensor model (legacy protocol or IG1 which output fields)
             // need to be enable and this is not exposed by OpenZen at the moment
 
@@ -352,7 +384,7 @@ public:
         auto gnss_component = m_zenSensor->getAnyComponentOfType(g_zenSensorType_Gnss);
         if (!gnss_component.has_value())
         {
-            // error, this sensor does not have an IMU component
+            // Error, this sensor does not have an IMU component
             RCLCPP_INFO(get_logger(), "No GNSS component available, sensor won't provide Global positioning data");
         } else {
             RCLCPP_INFO(get_logger(), "GNSS component found");
@@ -361,7 +393,8 @@ public:
 
             if (m_configureGnssOutput) {
                 lmdEnableOutput(m_zenGnss, ZenGnssProperty_OutputNavPvtFixType);
-                // used to read the RTK GPS state
+
+                // Used to read the RTK GPS state
                 lmdEnableOutput(m_zenGnss, ZenGnssProperty_OutputNavPvtFlags);
                 lmdEnableOutput(m_zenGnss, ZenGnssProperty_OutputNavPvtNumSV);
                 lmdEnableOutput(m_zenGnss, ZenGnssProperty_OutputNavPvtLongitude);
@@ -371,6 +404,7 @@ public:
                 lmdEnableOutput(m_zenGnss, ZenGnssProperty_OutputNavPvthAcc);
                 lmdEnableOutput(m_zenGnss, ZenGnssProperty_OutputNavPvtvAcc);
             }
+
             // set up a publisher for Gnss
             m_nav_pub = this->create_publisher<sensor_msgs::msg::NavSatFix>("nav",1);
         }
@@ -392,9 +426,7 @@ public:
         return true;    
   }
 
-    ///////////////////////////////////////////////////
-    // Service Callbacks
-    ///////////////////////////////////////////////////
+    // Service callbacks
     void publishIsAutocalibrationActive()
     {
         std_msgs::msg::Bool msg;
@@ -462,6 +494,7 @@ public:
         }
 
         RCLCPP_INFO(get_logger(),"Resetting heading");
+        
         // Offset reset parameters:
         // 0: Object reset
         // 1: Heading reset
@@ -516,7 +549,8 @@ public:
     std::unique_ptr<zen::ZenClient> m_zenClient;
     std::unique_ptr<zen::ZenSensor> m_zenSensor;
     std::unique_ptr<zen::ZenSensorComponent> m_zenImu;
-    // might be null if no Gnss component is available
+
+    // Might be null if no Gnss component is available
     std::unique_ptr<zen::ZenSensorComponent> m_zenGnss;
 
     rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr m_autocalibration_serv;
